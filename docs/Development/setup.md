@@ -82,7 +82,7 @@ The HTTP tests run the library's `StorageControllerBase` against Kestrel and the
 
 Regression tests also cover offset and EOF handling in VFS reads, directory statistics, deletion-cache invalidation, failed synchronous/asynchronous write commits, canceled container creation, native SFTP upload cancellation, password/private-key SFTP round trips, and existing files without extensions. Actual InputFile browser uploads verify byte integrity through both memory/disk branches and controller/storage helpers, configured limits above 500 KB, and disposal of the upload-owned temporary files. Azure SDK stream creation and option callbacks retain container identity and credential references; Google Drive default options retain the shared-drive flag. `LocalFile` preserves the path of an existing extensionless file; generated extensionless paths retain their temporary-file naming policy.
 
-The release workflow validates every published `.nupkg` against its packed identity, version and repository commit on the public NuGet feed before creating the GitHub release. A successful push command alone is not a publication receipt.
+Set the release version once in `Directory.Build.props`. NuGet packing inherits that version from `Version`. The release workflow checks each packed artifact against the expected version and commit before publication, then verifies every published package against the packed identity on the public NuGet feed before creating the GitHub release.
 
 ### Container versions and service qualification
 

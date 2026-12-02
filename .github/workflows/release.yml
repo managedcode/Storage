@@ -61,6 +61,11 @@ jobs:
     - name: Pack NuGet packages
       run: dotnet pack ManagedCode.Storage.slnx --configuration Release --no-build -p:IncludeSymbols=false -p:SymbolPackageFormat=snupkg --output ./artifacts
 
+    - name: Verify every packed artifact
+      env:
+        RELEASE_VERSION: ${{ steps.version.outputs.version }}
+      run: python3 .github/scripts/verify-published-packages.py ./artifacts "$GITHUB_SHA" "$RELEASE_VERSION" --packed-only
+
     - name: Upload artifacts
       uses: actions/upload-artifact@v4
       with:
@@ -162,7 +167,9 @@ jobs:
         fi
 
     - name: Verify every package on the public feed
-      run: python3 .github/scripts/verify-published-packages.py ./artifacts "${{ github.sha }}"
+      env:
+        RELEASE_VERSION: ${{ needs.build.outputs.version }}
+      run: python3 .github/scripts/verify-published-packages.py ./artifacts "$GITHUB_SHA" "$RELEASE_VERSION"
 
   create-release:
     name: Create GitHub Release and Tag
