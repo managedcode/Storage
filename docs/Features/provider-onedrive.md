@@ -68,10 +68,37 @@ builder.Services.AddOneDriveStorageAsDefault(options =>
   - `OneDriveStorageOptions.GraphClient` (official SDK client)
 - Container deletion is not supported (drives/folders are account-managed).
 
+## Read an exact item revision
+
+Use `IOneDriveStorage.GetItemRevisionAsync(itemId)` with the opaque native ID
+of a selected file. The result includes its actual drive ID, item ID, ETag,
+name, size, and media type from Microsoft Graph. IDs are verified against the
+configured drive and root even when the file is requested by ID. Inspection
+uses the configured credentials and does not create folders.
+
+To read that revision, pass the recorded drive ID, item ID, opaque ETag,
+length, and a trusted SHA-256 digest in a `OneDriveItemRead`. The library streams
+the SDK download to a bounded verified snapshot, checks current metadata a
+second time, and returns a stream owned by the caller. A changed ETag, length,
+or digest returns a conflict. An inaccessible or out-of-scope item returns
+not found. The SDK keeps download redirects internal to the read.
+
+Metadata visibility does not establish download, copy, decryption, or indexing
+rights. The host supplies the delegated Graph client when the read represents
+a particular user. Graph enforces access when it opens content. The provider
+does not interpret Microsoft Purview labels or return an authorization flag
+inferred from a successful metadata response.
+
+Microsoft Graph documents [item metadata](https://learn.microsoft.com/en-us/graph/api/driveitem-get?view=graph-rest-1.0)
+and [content downloads](https://learn.microsoft.com/en-us/graph/api/driveitem-get-content?view=graph-rest-1.0).
+
 ## Tests
 
 - HTTP/SDK-level fake:
   - `Tests/ManagedCode.Storage.Tests/Storages/CloudDrive/GraphOneDriveClientTests.cs`
+  - `Tests/ManagedCode.Storage.Tests/Storages/CloudDrive/GraphOneDriveItemRevisionTests.cs`
+    covers exact content and rejects changed or denied revisions through the official SDK.
+    Hosted Graph credentials and tenant policy require separate verification.
 - Storage behaviour via fake client:
   - `Tests/ManagedCode.Storage.Tests/Storages/CloudDrive/CloudDriveStorageTests.cs`
 - DI + provider plumbing:

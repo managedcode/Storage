@@ -88,6 +88,21 @@ public class GoogleDriveClientHttpTests
         (await client.DeleteAsync(TestOptions.RootFolderId, "dir", TestOptions.SupportsAllDrives, CancellationToken.None)).ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task DeniedEmptyDownloadDoesNotVerifyAsAnEmptyFileAsync()
+    {
+        const string fileName = "unavailable.txt";
+        const string emptySha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        var transport = new FakeGoogleDriveHttpHandler();
+        transport.SeedDeniedEmptyFile(fileName);
+        using var sdk = CreateDriveService(transport);
+        using IGoogleDriveStorage storage = new GoogleDriveStorage(new GoogleDriveStorageOptions { DriveService = sdk });
+        var result = await storage.ReadVerifiedAsync(fileName, 0, emptySha256, TestContext.Current.CancellationToken);
+
+        result.IsFailed.ShouldBeTrue();
+        transport.AttemptedDeniedDownload.ShouldBeTrue();
+    }
+
     private static DriveService CreateDriveService(HttpMessageHandler handler)
     {
         return new DriveService(new BaseClientService.Initializer
@@ -114,6 +129,11 @@ public class GoogleDriveClientHttpTests
         private readonly Dictionary<(string ParentId, string Name), string> _idByParentAndName = new();
         private readonly Dictionary<string, PendingUpload> _pendingUploads = new(StringComparer.OrdinalIgnoreCase);
         private int _counter;
+        private string? _deniedFileId;
+        public bool AttemptedDeniedDownload { get; private set; }
+
+        public void SeedDeniedEmptyFile(string fileName) =>
+            _deniedFileId = CreateEntry(fileName, TestOptions.RootFolderId, "text/plain", []).Id;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -210,6 +230,11 @@ public class GoogleDriveClientHttpTests
 
                 if (request.Method == HttpMethod.Get && query.TryGetValue("alt", out var alt) && string.Equals(alt, "media", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (fileId == _deniedFileId)
+                    {
+                        AttemptedDeniedDownload = true;
+                        return new HttpResponseMessage(HttpStatusCode.Forbidden);
+                    }
                     if (!_entriesById.TryGetValue(fileId, out var entry) || entry.MimeType == FolderMimeType)
                     {
                         return new HttpResponseMessage(HttpStatusCode.NotFound);

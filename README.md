@@ -175,6 +175,14 @@ Use `AddCartographStorage` for `ICartographStorage`, keyed overloads for multipl
 
 The artifact must already contain a Cartograph file catalog. `CreateContainerAsync` validates it; upload, delete, container removal, and legal-hold operations return unsupported results because artifacts are immutable. The module uses the published `Cartograph.Catalog` `0.1.0-alpha` package and requires a 64-bit process. Keep artifacts unchanged while their streams are open. See the [Cartograph provider guide](docs/Features/provider-cartograph.md) for catalog requirements and full wiring examples.
 
+### Read an exact stored revision
+
+Every provider supports `IStorage.ReadVerifiedAsync(fileName, expectedLength, expectedSha256, cancellationToken)` through its normal stream reader. Supply the canonical file name and the byte length and SHA-256 from the accepted revision. A different length or digest returns a conflict. An inaccessible or missing file returns the provider failure. Dispose a successful snapshot after reading it. This contract checks content identity, so it can also work with providers that use paths and lack a native revision token.
+
+For a Google Workspace document use `IGoogleDriveStorage.ReadDocumentAsync` with its exact Drive file ID. Metadata must confirm the same version and current copy/download rights before and after a text export. Configure the provider's authorized SDK client or create an instance with `GoogleDriveStorage.FromTransport` and an owned `HttpMessageHandler`. No vendor client is required in a consumer that already supplies a scoped transport. [Google Drive export documentation](https://developers.google.com/workspace/drive/api/guides/manage-downloads)
+
+For a known OneDrive file, `IOneDriveStorage.GetItemRevisionAsync` returns the exact item ID, drive ID and current ETag. `ReadItemRevisionAsync` checks that revision again around the same byte verification. [OneDrive revision reads](docs/Features/provider-onedrive.md)
+
 ### Configuring OneDrive, Google Drive, Dropbox, and CloudKit
 
 > iCloud Drive does not expose a public server-side file API. `ManagedCode.Storage.CloudKit` targets CloudKit Web Services (iCloud app data), not iCloud Drive.

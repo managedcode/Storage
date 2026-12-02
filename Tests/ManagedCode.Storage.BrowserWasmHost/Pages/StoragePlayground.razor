@@ -2,6 +2,7 @@
 @using System.Linq
 @using System.Diagnostics
 @using System.Text
+@using ManagedCode.Storage.StorageBrowserFixtures
 @using ManagedCode.Storage.BrowserWasmHost
 @inject IBrowserStorage Storage
 @inject ILogger<StoragePlayground> Logger
@@ -23,12 +24,19 @@
     <label for="size-mib-input">Large payload size (MiB)</label>
     <input id="size-mib-input" type="number" min="1" @bind="sizeMiB" />
 
+    <label for="verified-length-input">Expected verified length</label>
+    <input id="verified-length-input" type="number" @bind="verifiedLength" />
+    <label for="verified-digest-input">Expected SHA-256</label>
+    <input id="verified-digest-input" @bind="verifiedDigest" />
+
     <div style="display:flex;gap:12px;flex-wrap:wrap;">
         <button id="save-text-button" @onclick="SaveTextAsync">Save Text</button>
         <button id="cancel-upload-button" @onclick="CancelUploadAsync">Cancel Upload</button>
         <button id="stage-upload-button" @onclick="StageUploadAsync">Stage Upload</button>
         <button id="release-upload-button" @onclick="ReleaseUpload">Release Upload</button>
         <button id="load-text-button" @onclick="LoadTextAsync">Load Text</button>
+        <button id="load-verified-button" @onclick="@(() => LoadVerifiedAsync(false))">Load verified</button>
+        <button id="cancel-verified-button" @onclick="@(() => LoadVerifiedAsync(true))">Cancel verified read</button>
         <button id="save-large-button" @onclick="SaveLargeAsync">Save Large</button>
         <button id="load-large-button" @onclick="LoadLargeAsync">Load Large</button>
         <button id="exists-button" @onclick="CheckExistsAsync">Exists</button>
@@ -80,6 +88,8 @@
     private string loadedContent = string.Empty;
     private int sizeMiB = 20;
     private string status = "ready";
+    private long verifiedLength;
+    private string verifiedDigest = string.Empty;
 
     protected override Task OnAfterRenderAsync(bool firstRender)
     {
@@ -89,6 +99,12 @@
         status = "interactive-ready";
         StateHasChanged();
         return Task.CompletedTask;
+    }
+
+    private async Task LoadVerifiedAsync(bool cancelBeforeRead)
+    {
+        var key = string.IsNullOrWhiteSpace(directory) ? fileName : $"{directory}/{fileName}";
+        (status, loadedContent) = await VerifiedBrowserReadProbe.ReadAsync(Storage, key, verifiedLength, verifiedDigest, cancelBeforeRead);
     }
 
     private async Task SaveTextAsync()

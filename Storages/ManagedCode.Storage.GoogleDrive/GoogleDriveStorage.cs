@@ -14,7 +14,7 @@ using File = Google.Apis.Drive.v3.Data.File;
 
 namespace ManagedCode.Storage.GoogleDrive;
 
-public class GoogleDriveStorage : BaseStorage<IGoogleDriveClient, GoogleDriveStorageOptions>, IGoogleDriveStorage
+public partial class GoogleDriveStorage : BaseStorage<IGoogleDriveClient, GoogleDriveStorageOptions>, IGoogleDriveStorage
 {
     private readonly ILogger<GoogleDriveStorage>? _logger;
 

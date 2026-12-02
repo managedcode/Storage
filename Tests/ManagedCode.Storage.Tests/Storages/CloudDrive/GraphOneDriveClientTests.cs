@@ -20,7 +20,7 @@ using Xunit;
 
 namespace ManagedCode.Storage.Tests.Storages.CloudDrive;
 
-public class GraphOneDriveClientTests
+public partial class GraphOneDriveClientTests
 {
     private const string RootKey = "root";
     private const string DriveKey = "drive";

@@ -15,7 +15,7 @@ using Microsoft.Graph.Models;
 
 namespace ManagedCode.Storage.OneDrive;
 
-public class OneDriveStorage : BaseStorage<IOneDriveClient, OneDriveStorageOptions>, IOneDriveStorage
+public partial class OneDriveStorage : BaseStorage<IOneDriveClient, OneDriveStorageOptions>, IOneDriveStorage
 {
     private readonly ILogger<OneDriveStorage>? _logger;
 

@@ -62,6 +62,8 @@ public class CloudKitStorageTests
             File.Delete(destination);
         }
 
+        await VerifiedStorageReadScenarios.VerifyExistingObjectAsync(storage, "dir/file.txt", "storage payload"u8.ToArray(), token);
+
         var existsBeforeDelete = await storage.ExistsAsync("dir/file.txt", TestContext.Current.CancellationToken);
         existsBeforeDelete.IsSuccess.ShouldBeTrue();
         existsBeforeDelete.Value.ShouldBeTrue();

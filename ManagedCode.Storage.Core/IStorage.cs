@@ -1,7 +1,9 @@
 using System;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using ManagedCode.Communication;
+using ManagedCode.Storage.Core.Primitives;
 
 namespace ManagedCode.Storage.Core
 {
@@ -39,6 +41,12 @@ namespace ManagedCode.Storage.Core
     /// </summary>
     public interface IStorage : IUploader, IDownloader, IStreamer, IStorageOperations, IDisposable
     {
+        /// <summary>Reads an exact content revision at the provider's canonical file name.</summary>
+        /// <remarks>The returned stream contains only verified bytes and must be disposed by the caller.</remarks>
+        Task<Result<Stream>> ReadVerifiedAsync(string fileName, long expectedLength, string expectedSha256,
+            CancellationToken cancellationToken = default) =>
+            VerifiedContentSnapshot.ReadFromStorageAsync(this, fileName, expectedLength, expectedSha256, cancellationToken);
+
         /// <summary>
         /// Creates a container asynchronously if it does not already exist.
         /// </summary>

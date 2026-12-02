@@ -64,7 +64,7 @@ metadata cache after a successful write or verified retry. Providers without
 atomic object writes reject that operation rather than silently using a
 check-then-upload sequence. `WriteIfAbsentOrSameAsync` is the VFS
 streaming form: it delegates an expected-length stream to `VerifiedObjectUpload`
-and invalidates the same cache entries. Core also owns `VerifiedContentSnapshot` for a
+and invalidates the same cache entries. Every `IStorage` provider can read exact content by canonical name, accepted length and SHA-256 through `ReadVerifiedAsync`. Core owns `VerifiedContentSnapshot` for a
 bounded, file-backed SHA-256 read and `VerifiedObjectUpload` for immutable
 stream or byte writes with exact retry comparison, including reconciliation
 after a write commits but its response is lost. `ObjectStorageBytes` adds in-memory

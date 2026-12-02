@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using ManagedCode.Storage.Core;
@@ -20,6 +21,7 @@ internal static class CloudDriveDownloadAssertions
             download.IsSuccess.ShouldBeTrue(download.Problem?.ToString());
             await using var file = download.Value;
             (await file.ReadAllTextAsync(token)).ShouldBe(expected);
+            await VerifiedStorageReadScenarios.VerifyExistingObjectAsync(storage, key, Encoding.UTF8.GetBytes(expected), token);
         }
         finally
         {

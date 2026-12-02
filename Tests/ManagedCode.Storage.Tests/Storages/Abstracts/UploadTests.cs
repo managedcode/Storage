@@ -115,9 +115,9 @@ public abstract class UploadTests<T> : BaseContainer<T> where T : IContainer
 
         // Assert
         result.IsSuccess
-            .ShouldBeTrue();
+            .ShouldBeTrue(result.Problem?.Detail);
         downloadedResult.IsSuccess
-            .ShouldBeTrue();
+            .ShouldBeTrue(downloadedResult.Problem?.Detail);
     }
 
     [Fact]

@@ -11,7 +11,7 @@ using Microsoft.Graph.Models.ODataErrors;
 
 namespace ManagedCode.Storage.OneDrive.Clients;
 
-public class GraphOneDriveClient : IOneDriveClient
+public partial class GraphOneDriveClient : IOneDriveClient
 {
     private readonly GraphServiceClient _graphServiceClient;
 

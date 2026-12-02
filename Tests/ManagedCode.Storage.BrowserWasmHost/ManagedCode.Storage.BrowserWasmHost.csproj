@@ -7,6 +7,10 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <Compile Include="..\Shared\VerifiedBrowserReadProbe.cs" Link="VerifiedBrowserReadProbe.cs" />
+    </ItemGroup>
+
+    <ItemGroup>
         <ProjectReference Include="..\..\Storages\ManagedCode.Storage.Browser\ManagedCode.Storage.Browser.csproj" />
         <ProjectReference Include="..\..\ManagedCode.Storage.VirtualFileSystem\ManagedCode.Storage.VirtualFileSystem.csproj" />
     </ItemGroup>

@@ -9,6 +9,11 @@ namespace ManagedCode.Storage.Tests.Storages.Abstracts;
 public abstract class DownloadTests<T> : BaseContainer<T> where T : IContainer
 {
     [Fact]
+    public Task ReadVerifiedAsync_PreservesAnExactSnapshotAndRejectsChangedContent() =>
+        VerifiedStorageReadScenarios.VerifyMutableProviderAsync(Storage, $"verified-{System.Guid.NewGuid():N}.bin",
+            TestContext.Current.CancellationToken);
+
+    [Fact]
     public async Task DownloadAsync_WithoutOptions_AsLocalFile()
     {
         // Arrange

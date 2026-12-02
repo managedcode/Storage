@@ -23,6 +23,16 @@ public sealed class AzureDataLakeProtocolTests(DataLakeProtocolHost host) : ICla
         FileSystem = "contract-" + Guid.NewGuid().ToString("N")
     };
 
+    [Fact]
+    public async Task ReadVerifiedAsync_PreservesAnExactSnapshotAndRejectsChangedContent()
+    {
+        using IStorage storage = new AzureDataLakeStorage(Options());
+        var token = TestContext.Current.CancellationToken;
+        (await storage.CreateContainerAsync(token)).IsSuccess.ShouldBeTrue();
+        await VerifiedStorageReadScenarios.VerifyMutableProviderAsync(storage, "verified.bin", token);
+        (await storage.RemoveContainerAsync(token)).IsSuccess.ShouldBeTrue();
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("nested")]
@@ -119,7 +129,14 @@ public sealed class AzureDataLakeProtocolTests(DataLakeProtocolHost host) : ICla
         host.Reject(options.FileSystem);
         (await storage.UploadAsync("new", new UploadOptions { FileName = "seed" }, token)).IsSuccess.ShouldBeFalse();
         (await storage.DownloadAsync("seed", token)).IsSuccess.ShouldBeFalse();
-        (await storage.GetStreamAsync("seed", token)).IsSuccess.ShouldBeFalse();
+        var providerDenied = await storage.GetStreamAsync("seed", token);
+        providerDenied.IsFailed.ShouldBeTrue();
+        IStorage portable = storage;
+        var deniedRead = await portable.ReadVerifiedAsync("seed", 4,
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("seed"u8)), token);
+        deniedRead.IsFailed.ShouldBeTrue();
+        deniedRead.Problem.StatusCode.ShouldBe(providerDenied.Problem.StatusCode);
+
         (await storage.OpenWriteStreamAsync(new OpenWriteStreamOptions { FileName = "seed", Overwrite = true }, token)).IsSuccess.ShouldBeFalse();
         (await storage.GetBlobMetadataAsync("seed", token)).IsSuccess.ShouldBeFalse();
         (await storage.ExistsAsync("seed", token)).IsSuccess.ShouldBeFalse();

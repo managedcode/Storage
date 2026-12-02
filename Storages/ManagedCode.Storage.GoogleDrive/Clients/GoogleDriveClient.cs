@@ -1,3 +1,4 @@
+using Google.Apis.Download;
 using Google.Apis.Drive.v3;
 using System;
 using System.Collections.Generic;
@@ -11,14 +12,29 @@ using DriveFile = Google.Apis.Drive.v3.Data.File;
 
 namespace ManagedCode.Storage.GoogleDrive.Clients;
 
-public class GoogleDriveClient : IGoogleDriveClient
+public partial class GoogleDriveClient : IGoogleDriveClient, IDisposable
 {
     private const string FolderMimeType = "application/vnd.google-apps.folder";
     private readonly DriveService _driveService;
+    private readonly bool _ownsService;
 
-    public GoogleDriveClient(DriveService driveService)
+    public GoogleDriveClient(DriveService driveService) : this(driveService, ownsService: false)
+    {
+    }
+
+    private GoogleDriveClient(DriveService driveService, bool ownsService)
     {
         _driveService = driveService ?? throw new ArgumentNullException(nameof(driveService));
+        _ownsService = ownsService;
+    }
+
+    public void Dispose()
+    {
+        if (_ownsService)
+        {
+            _driveService.Dispose();
+        }
+        GC.SuppressFinalize(this);
     }
 
     public Task EnsureRootAsync(string rootFolderId, bool createIfNotExists, CancellationToken cancellationToken)
@@ -51,21 +67,29 @@ public class GoogleDriveClient : IGoogleDriveClient
         var getRequest = _driveService.Files.Get(file.Id);
         getRequest.SupportsAllDrives = supportsAllDrives;
 
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await using var destination = pipe.Writer.AsStream(leaveOpen: true);
-                await getRequest.DownloadAsync(destination, cancellationToken);
-                pipe.Writer.Complete();
-            }
-            catch (Exception ex)
-            {
-                pipe.Writer.Complete(ex);
-            }
-        }, cancellationToken);
-
+        _ = CopyDownloadToPipeAsync(getRequest, pipe.Writer, cancellationToken);
         return pipe.Reader.AsStream();
+    }
+
+    private static async Task CopyDownloadToPipeAsync(FilesResource.GetRequest request, PipeWriter writer,
+        CancellationToken cancellationToken)
+    {
+        Exception? failure = null;
+        try
+        {
+            await using var destination = writer.AsStream(leaveOpen: true);
+            var outcome = await request.DownloadAsync(destination, cancellationToken);
+            outcome.ThrowOnFailure();
+            if (outcome.Status != DownloadStatus.Completed)
+            {
+                throw new IOException("Google Drive did not complete the download.");
+            }
+        }
+        catch (Exception error)
+        {
+            failure = error;
+        }
+        writer.Complete(failure);
     }
 
     public async Task<bool> DeleteAsync(string rootFolderId, string path, bool supportsAllDrives, CancellationToken cancellationToken)

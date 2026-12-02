@@ -10,6 +10,9 @@ namespace ManagedCode.Storage.Tests.Storages.Browser;
 public sealed class BrowserWasmStorageIntegrationTests(BrowserWasmHostFixture fixture)
 {
     [Fact]
+    public Task ReadVerifiedAsync_UsesCurrentOpfsBytesAsync() => BrowserVerifiedStorageScenarios.ReadVerifiedAsync_UsesCurrentOpfsBytesAsync(fixture);
+
+    [Fact]
     public Task CanceledUpload_LeavesOnlyThePublishedOpfsPayload() => BrowserStoragePage.VerifyCanceledUploadAsync(fixture);
 
     [Fact]
