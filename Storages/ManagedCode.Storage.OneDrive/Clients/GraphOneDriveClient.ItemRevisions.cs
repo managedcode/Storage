@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using ManagedCode.Communication;
@@ -22,33 +23,68 @@ public partial class GraphOneDriveClient
         return revision is null ? MissingItem<OneDriveItemRevision>() : Result<OneDriveItemRevision>.Succeed(revision);
     }
 
+    internal async Task<Result<OneDriveItemSnapshot>> CaptureItemRevisionAsync(
+        string configuredDriveId, string root, OneDriveItemCapture request, CancellationToken cancellationToken)
+    {
+        var pinned = await ReadPinnedRevisionAsync(configuredDriveId, root, request.DriveId, request.ItemId, request.ExpectedETag,
+            cancellationToken).ConfigureAwait(false);
+        if (pinned.IsFailed)
+        {
+            return Result<OneDriveItemSnapshot>.Fail(pinned.Problem);
+        }
+
+        if (pinned.Value.Length > request.MaximumBytes)
+        {
+            return Result<OneDriveItemSnapshot>.Fail("OneDrive item is too large", "The selected revision exceeds the requested byte limit.",
+                HttpStatusCode.RequestEntityTooLarge);
+        }
+
+        return await CaptureContentAsync(pinned.Value, root, null, cancellationToken).ConfigureAwait(false);
+    }
+
     internal async Task<Result<Stream>> ReadItemRevisionAsync(
         string configuredDriveId, string root, OneDriveItemRead request, CancellationToken cancellationToken)
     {
-        var drive = await ResolveDriveIdAsync(configuredDriveId, cancellationToken).ConfigureAwait(false);
-        if (!string.Equals(drive, request.DriveId, StringComparison.Ordinal))
+        var pinned = await ReadPinnedRevisionAsync(configuredDriveId, root, request.DriveId, request.ItemId, request.ExpectedETag,
+            cancellationToken).ConfigureAwait(false);
+        if (pinned.IsFailed)
         {
-            return MissingItem<Stream>();
+            return Result<Stream>.Fail(pinned.Problem);
         }
 
-        var revision = await ReadRevisionAsync(drive, root, request.ItemId, cancellationToken).ConfigureAwait(false);
-        if (revision is null)
+        if (pinned.Value.Length != request.ExpectedLength)
         {
-            return MissingItem<Stream>();
+            return ChangedRevision<Stream>();
         }
 
-        if (!string.Equals(revision.ETag, request.ExpectedETag, StringComparison.Ordinal) || revision.Length != request.ExpectedLength)
-        {
-            return ChangedRevision();
-        }
-
-        return await ReadContentAsync(revision, root, request.ExpectedSha256, cancellationToken).ConfigureAwait(false);
+        var captured = await CaptureContentAsync(pinned.Value, root, request.ExpectedSha256, cancellationToken).ConfigureAwait(false);
+        return captured.IsFailed ? Result<Stream>.Fail(captured.Problem) : Result<Stream>.Succeed(captured.Value.Content);
     }
 
-    private async Task<Result<Stream>> ReadContentAsync(OneDriveItemRevision expected, string root, string sha256,
-        CancellationToken cancellationToken)
+    private async Task<Result<OneDriveItemRevision>> ReadPinnedRevisionAsync(
+        string configuredDriveId, string root, string driveId, string itemId, string expectedETag, CancellationToken cancellationToken)
     {
-        Stream? snapshot = null;
+        var drive = await ResolveDriveIdAsync(configuredDriveId, cancellationToken).ConfigureAwait(false);
+        if (!string.Equals(drive, driveId, StringComparison.Ordinal))
+        {
+            return MissingItem<OneDriveItemRevision>();
+        }
+
+        var revision = await ReadRevisionAsync(drive, root, itemId, cancellationToken).ConfigureAwait(false);
+        if (revision is null)
+        {
+            return MissingItem<OneDriveItemRevision>();
+        }
+
+        return string.Equals(revision.ETag, expectedETag, StringComparison.Ordinal)
+            ? Result<OneDriveItemRevision>.Succeed(revision)
+            : ChangedRevision<OneDriveItemRevision>();
+    }
+
+    private async Task<Result<OneDriveItemSnapshot>> CaptureContentAsync(
+        OneDriveItemRevision expected, string root, string? expectedSha256, CancellationToken cancellationToken)
+    {
+        (Stream Content, string Sha256)? snapshot = null;
         try
         {
             var item = _graphServiceClient.Drives[expected.DriveId].Items[expected.ItemId];
@@ -56,38 +92,39 @@ public partial class GraphOneDriveClient
             {
                 if (remote is null)
                 {
-                    return MissingItem<Stream>();
+                    return MissingItem<OneDriveItemSnapshot>();
                 }
 
-                snapshot = await VerifiedContentSnapshot.CreateAsync(remote, expected.Length, sha256.ToLowerInvariant(),
-                    cancellationToken).ConfigureAwait(false);
+                snapshot = await VerifiedContentSnapshot.CaptureExactAsync(remote, expected.Length, cancellationToken).ConfigureAwait(false);
             }
 
-            if (snapshot is null)
+            if (snapshot is not { } captured || (expectedSha256 is not null &&
+                !string.Equals(captured.Sha256, expectedSha256, StringComparison.OrdinalIgnoreCase)))
             {
-                return ChangedRevision();
+                return ChangedRevision<OneDriveItemSnapshot>();
             }
 
             var current = await ReadRevisionAsync(expected.DriveId, root, expected.ItemId, cancellationToken).ConfigureAwait(false);
             if (current is null)
             {
-                return MissingItem<Stream>();
+                return MissingItem<OneDriveItemSnapshot>();
             }
 
             if (current != expected)
             {
-                return ChangedRevision();
+                return ChangedRevision<OneDriveItemSnapshot>();
             }
 
-            var result = Result<Stream>.Succeed(snapshot);
+            cancellationToken.ThrowIfCancellationRequested();
+            var result = Result<OneDriveItemSnapshot>.Succeed(new OneDriveItemSnapshot(expected, captured.Sha256, captured.Content));
             snapshot = null;
             return result;
         }
         finally
         {
-            if (snapshot is not null)
+            if (snapshot is { } unclaimed)
             {
-                await snapshot.DisposeAsync().ConfigureAwait(false);
+                await unclaimed.Content.DisposeAsync().ConfigureAwait(false);
             }
         }
     }
@@ -137,6 +174,6 @@ public partial class GraphOneDriveClient
 
     private static Result<T> MissingItem<T>() => Result<T>.FailNotFound("The OneDrive item is not available.");
 
-    private static Result<Stream> ChangedRevision() =>
-        Result<Stream>.Fail("OneDrive revision changed", "The OneDrive item differs from the requested revision.", System.Net.HttpStatusCode.Conflict);
+    private static Result<T> ChangedRevision<T>() =>
+        Result<T>.Fail("OneDrive revision changed", "The OneDrive item differs from the requested revision.", HttpStatusCode.Conflict);
 }

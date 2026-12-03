@@ -26,6 +26,20 @@ public partial class OneDriveStorage
         return ReadGraphAsync((client, drive, root) => client.GetItemRevisionAsync(drive, root, itemId, cancellationToken), cancellationToken);
     }
 
+    public Task<Result<OneDriveItemSnapshot>> CaptureItemRevisionAsync(
+        OneDriveItemCapture request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!IsValidNativeIdentifier(request.DriveId) || !IsValidNativeIdentifier(request.ItemId) ||
+            string.IsNullOrWhiteSpace(request.ExpectedETag) || request.MaximumBytes <= 0)
+        {
+            return Task.FromResult(Result<OneDriveItemSnapshot>.FailBadRequest(
+                "An exact OneDrive drive, item, ETag, and positive maximum byte length are required."));
+        }
+
+        return ReadGraphAsync((client, drive, root) => client.CaptureItemRevisionAsync(drive, root, request, cancellationToken), cancellationToken);
+    }
+
     public Task<Result<Stream>> ReadItemRevisionAsync(OneDriveItemRead request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
