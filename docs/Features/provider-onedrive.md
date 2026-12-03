@@ -70,6 +70,14 @@ builder.Services.AddOneDriveStorageAsDefault(options =>
 
 ## Read an exact item revision
 
+Use `CaptureItemRevisionAsync(new OneDriveItemCapture(driveId, itemId, expectedETag, maximumBytes))`
+for the first content read after selecting a revision with `GetItemRevisionAsync`.
+The SDK uses the currently authorized Graph client, checks the configured drive and root, and
+rejects an oversized item before opening its content. It reads exactly the metadata byte length,
+computes a lowercase SHA-256 and confirms the same revision and current access again before
+returning `OneDriveItemSnapshot`. Dispose the returned `Content` stream after use. This
+operation requires live permission to download the bytes as well as read the metadata.
+
 Use `IOneDriveStorage.GetItemRevisionAsync(itemId)` with the opaque native ID
 of a selected file. The result includes its actual drive ID, item ID, ETag,
 name, size, and media type from Microsoft Graph. IDs are verified against the

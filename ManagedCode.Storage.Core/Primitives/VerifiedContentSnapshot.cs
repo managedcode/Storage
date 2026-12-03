@@ -10,7 +10,7 @@ using ManagedCode.Communication;
 
 namespace ManagedCode.Storage.Core.Primitives;
 
-/// <summary>Creates a bounded local snapshot only when length and SHA-256 match.</summary>
+/// <summary>Creates bounded exact-length snapshots and computes or verifies their SHA-256.</summary>
 public static class VerifiedContentSnapshot
 {
     private const int Sha256HexLength = 64;
@@ -55,6 +55,27 @@ public static class VerifiedContentSnapshot
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(expectedSha256);
+        var captured = await CaptureExactAsync(source, expectedLength, cancellationToken).ConfigureAwait(false);
+        if (captured is not { } snapshot)
+        {
+            return null;
+        }
+
+        if (string.Equals(snapshot.Sha256, expectedSha256, StringComparison.Ordinal))
+        {
+            return snapshot.Content;
+        }
+
+        await snapshot.Content.DisposeAsync().ConfigureAwait(false);
+        return null;
+    }
+
+    /// <summary>Captures exactly the expected byte length and computes the SHA-256 in one pass.</summary>
+    /// <remarks>The caller owns source and must dispose the returned content on success.</remarks>
+    public static async Task<(Stream Content, string Sha256)?> CaptureExactAsync(
+        Stream source, long expectedLength, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
         if (expectedLength < 0)
         {
             return null;
@@ -63,14 +84,15 @@ public static class VerifiedContentSnapshot
         Stream snapshot = OperatingSystem.IsBrowser() ? new MemoryStream() : CreateFileSnapshot();
         try
         {
-            if (!await CopyExactAsync(source, snapshot, expectedLength, expectedSha256, cancellationToken).ConfigureAwait(false))
+            var sha256 = await CopyExactAsync(source, snapshot, expectedLength, cancellationToken).ConfigureAwait(false);
+            if (sha256 is null)
             {
                 await snapshot.DisposeAsync().ConfigureAwait(false);
                 return null;
             }
 
             snapshot.Position = 0;
-            return snapshot;
+            return (snapshot, sha256);
         }
         catch
         {
@@ -96,8 +118,8 @@ public static class VerifiedContentSnapshot
         return new FileStream(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()), options);
     }
 
-    private static async Task<bool> CopyExactAsync(Stream source, Stream snapshot, long expectedLength,
-        string expectedSha256, CancellationToken cancellationToken)
+    private static async Task<string?> CopyExactAsync(Stream source, Stream snapshot, long expectedLength,
+        CancellationToken cancellationToken)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         using var buffer = MemoryPool<byte>.Shared.Rent();
@@ -111,12 +133,11 @@ public static class VerifiedContentSnapshot
             var read = await source.ReadAsync(requested, cancellationToken).ConfigureAwait(false);
             if (read == 0)
             {
-                return length == expectedLength &&
-                    string.Equals(Convert.ToHexStringLower(hash.GetHashAndReset()), expectedSha256, StringComparison.Ordinal);
+                return length == expectedLength ? Convert.ToHexStringLower(hash.GetHashAndReset()) : null;
             }
             if (read > remaining)
             {
-                return false;
+                return null;
             }
 
             length += read;

@@ -181,7 +181,7 @@ Every provider supports `IStorage.ReadVerifiedAsync(fileName, expectedLength, ex
 
 For a Google Workspace document use `IGoogleDriveStorage.ReadDocumentAsync` with its exact Drive file ID. Metadata must confirm the same version and current copy/download rights before and after a text export. Configure the provider's authorized SDK client or create an instance with `GoogleDriveStorage.FromTransport` and an owned `HttpMessageHandler`. No vendor client is required in a consumer that already supplies a scoped transport. [Google Drive export documentation](https://developers.google.com/workspace/drive/api/guides/manage-downloads)
 
-For a known OneDrive file, `IOneDriveStorage.GetItemRevisionAsync` returns the exact item ID, drive ID and current ETag. `ReadItemRevisionAsync` checks that revision again around the same byte verification. [OneDrive revision reads](docs/Features/provider-onedrive.md)
+For a known OneDrive file, `IOneDriveStorage.GetItemRevisionAsync` returns the exact item ID, drive ID and current ETag. `CaptureItemRevisionAsync` reads that selected revision within a caller-supplied byte limit and returns its SHA-256. `ReadItemRevisionAsync` rechecks the revision and a trusted SHA-256. [OneDrive revision reads](docs/Features/provider-onedrive.md)
 
 ### Configuring OneDrive, Google Drive, Dropbox, and CloudKit
 

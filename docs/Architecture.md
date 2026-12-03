@@ -73,6 +73,10 @@ memory in place, copying only memory without a backing array. Verified writes
 accept an optional expected SHA-256 and throw `StorageUploadDigestException`
 before commit when the staged content differs.
 
+OneDrive initial revision capture uses the same bounded content snapshot to compute
+SHA-256 between two checks of the selected Graph item and ETag. The verified read for
+a revision with an independently known digest remains available.
+
 ## Cartograph artifact provider
 
 `ManagedCode.Storage.Cartograph` is a separate provider for reading catalogued files
