@@ -215,9 +215,14 @@ public partial class GraphOneDriveClient : IOneDriveClient
         var requestUri = builder.ToGetRequestInformation().URI;
         var page = await builder.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
         var seen = new HashSet<string>(StringComparer.Ordinal) { requestUri.AbsoluteUri };
-        while (page is not null)
+        while (true)
         {
-            foreach (var child in page.Value ?? [])
+            if (page?.Value is not { } items)
+            {
+                throw new InvalidDataException("Microsoft Graph did not return a folder children collection.");
+            }
+
+            foreach (var child in items)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (child is not null)
@@ -238,8 +243,7 @@ public partial class GraphOneDriveClient : IOneDriveClient
                 throw new InvalidDataException("Microsoft Graph repeated a folder continuation.");
             }
 
-            page = await builder.WithUrl(next).GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false)
-                ?? throw new InvalidDataException("Microsoft Graph returned no folder continuation page.");
+            page = await builder.WithUrl(next).GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
         }
     }
 

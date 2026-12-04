@@ -51,6 +51,12 @@ public partial class GraphOneDriveClientTests
     }
 
     [Theory]
+    [InlineData("", 1)]
+    [InlineData("/v1.0/drives/drive/items/root/children?%24skiptoken=relative", 1)]
+    [InlineData("http://graph.microsoft.com/v1.0/drives/drive/items/root/children?%24skiptoken=insecure", 1)]
+    [InlineData("https://graph.microsoft.com:444/v1.0/drives/drive/items/root/children?%24skiptoken=port", 1)]
+    [InlineData("https://account@graph.microsoft.com/v1.0/drives/drive/items/root/children?%24skiptoken=identity", 1)]
+    [InlineData("https://graph.microsoft.com/v1.0/drives/drive/items/root/children?%24skiptoken=fragment#part", 1)]
     [InlineData("https://other.invalid/v1.0/drives/drive/items/root/children?%24skiptoken=other", 1)]
     [InlineData("https://graph.microsoft.com/v1.0/drives/drive/items/other/children?%24skiptoken=other", 1)]
     [InlineData(ChildrenPageTwo, 2)]
@@ -76,9 +82,47 @@ public partial class GraphOneDriveClientTests
         transport.ChildrenQueries.Count.ShouldBe(expectedRequests);
     }
 
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("", false)]
+    [InlineData("?%24skiptoken=empty", true)]
+    [InlineData("?%24skiptoken=empty", false)]
+    public async Task OneDriveListFailsWhenAPageHasNoChildrenCollectionAsync(string invalidQuery, bool omitBody)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var transport = new ChildrenPagingTransport { InvalidPageQuery = invalidQuery, OmitInvalidPageBody = omitBody };
+        using var storage = new OneDriveStorage(new OneDriveStorageOptions
+        {
+            GraphClient = CreateGraphClient(transport),
+            DriveId = "drive"
+        });
+        var files = new List<string>();
+        var missing = await Should.ThrowAsync<InvalidDataException>(ReadFilesAsync);
+        missing.Message.ShouldBe("Microsoft Graph did not return a folder children collection.");
+        files.ShouldBe(invalidQuery.Length == 0 ? Array.Empty<string>() : new[] { "first.txt" });
+        transport.ChildrenQueries.ShouldBe(invalidQuery.Length == 0 ? new[] { "" } : new[] { "", invalidQuery });
+
+        transport.InvalidPageQuery = null;
+        transport.ChildrenQueries.Clear();
+        files.Clear();
+        await ReadFilesAsync();
+        files.ShouldBe(new[] { "first.txt", "last.txt" });
+        transport.ChildrenQueries.ShouldBe(new[] { "", "?%24skiptoken=empty", "?%24skiptoken=last" });
+
+        async Task ReadFilesAsync()
+        {
+            await foreach (var item in storage.GetBlobMetadataListAsync(cancellationToken: cancellation))
+            {
+                files.Add(item.FullName);
+            }
+        }
+    }
+
     private sealed class ChildrenPagingTransport : HttpMessageHandler
     {
         public string? RepeatedOrForeign { get; set; }
+        public string? InvalidPageQuery { get; set; }
+        public bool OmitInvalidPageBody { get; set; }
         public List<string> ChildrenQueries { get; } = [];
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -94,6 +138,14 @@ public partial class GraphOneDriveClientTests
 
             target.AbsolutePath.ShouldBe(ChildrenPath);
             ChildrenQueries.Add(target.Query);
+            if (target.Query == InvalidPageQuery)
+            {
+                var next = target.Query.Length == 0 ? ChildrenPageTwo : ChildrenPageThree;
+                return Task.FromResult(OmitInvalidPageBody
+                    ? new HttpResponseMessage(HttpStatusCode.NoContent)
+                    : Json($$$"""{"@odata.nextLink":"{{{next}}}"}"""));
+            }
+
             return Task.FromResult(target.Query switch
             {
                 "" => Json($$$"""

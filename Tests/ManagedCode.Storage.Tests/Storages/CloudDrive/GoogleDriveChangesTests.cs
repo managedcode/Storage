@@ -75,7 +75,11 @@ public sealed class GoogleDriveChangesTests
     [InlineData(HttpStatusCode.Forbidden, "", HttpStatusCode.NotFound)]
     [InlineData(HttpStatusCode.BadRequest, "", HttpStatusCode.BadRequest)]
     [InlineData(HttpStatusCode.OK, """{"nextPageToken":"a","newStartPageToken":"b","changes":[]}""", HttpStatusCode.BadGateway)]
+    [InlineData(HttpStatusCode.OK, """{"nextPageToken":"start+opaque/position=","changes":[]}""", HttpStatusCode.BadGateway)]
+    [InlineData(HttpStatusCode.OK, """{"changes":[]}""", HttpStatusCode.BadGateway)]
     [InlineData(HttpStatusCode.OK, """{"newStartPageToken":"b","changes":[{"changeType":"file","fileId":"one","file":{"id":"another","version":"2"}}]}""",
+        HttpStatusCode.BadGateway)]
+    [InlineData(HttpStatusCode.OK, """{"newStartPageToken":"b","changes":[{"changeType":"file","fileId":"one","file":{"id":"one"}}]}""",
         HttpStatusCode.BadGateway)]
     public async Task DeniedOrInvalidGooglePageDoesNotAdvanceThePositionAsync(
         HttpStatusCode providerStatus, string body, HttpStatusCode expectedStatus)
@@ -99,9 +103,91 @@ public sealed class GoogleDriveChangesTests
         transport.FeedTokens.ShouldBe(new string?[] { null, "start+opaque/position=", "start+opaque/position=" });
     }
 
+    [Fact]
+    public async Task InvalidLocalPositionsAreRejectedBeforeGoogleReadsAsync()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var grant = Guid.NewGuid();
+        var transport = new ChangesTransport();
+        using var storage = GoogleDriveStorage.FromTransport(transport, supportsAllDrives: true);
+
+        var missingGrant = await storage.GetChangesCursorAsync(Guid.Empty, cancellation);
+        missingGrant.Problem.ShouldNotBeNull().StatusCode.ShouldBe((int)HttpStatusCode.BadRequest);
+        transport.AboutReads.ShouldBe(0);
+        transport.FeedTokens.ShouldBeEmpty();
+
+        var opened = await storage.GetChangesCursorAsync(grant, cancellation);
+        opened.IsSuccess.ShouldBeTrue();
+        var cursor = opened.Value;
+        var malformedToken = await storage.ReadChangesPageAsync(grant, cursor with { PageToken = "" }, 50, cancellation);
+        malformedToken.Problem.ShouldNotBeNull().StatusCode.ShouldBe((int)HttpStatusCode.BadRequest);
+        var invalidPageSize = await storage.ReadChangesPageAsync(grant, cursor, 0, cancellation);
+        invalidPageSize.Problem.ShouldNotBeNull().StatusCode.ShouldBe((int)HttpStatusCode.BadRequest);
+        var wrongDriveVisibility = await storage.ReadChangesPageAsync(grant,
+            cursor with { IncludesSharedDriveItems = false }, 50, cancellation);
+        wrongDriveVisibility.Problem.ShouldNotBeNull().StatusCode.ShouldBe((int)HttpStatusCode.NotFound);
+        transport.AboutReads.ShouldBe(1);
+        transport.FeedTokens.ShouldBe(new string?[] { null });
+
+        var accepted = await storage.ReadChangesPageAsync(grant, cursor, 50, cancellation);
+        accepted.IsSuccess.ShouldBeTrue();
+        accepted.Value.Continuation.ShouldNotBeNull().PageToken.ShouldBe("next+opaque/position=");
+        transport.FeedTokens.ShouldBe(new string?[] { null, "start+opaque/position=" });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task IncompleteGoogleStartEvidenceDoesNotIssueAPositionAsync(bool accountMissing)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var grant = Guid.NewGuid();
+        var transport = new ChangesTransport
+        {
+            AccountPermissionId = accountMissing ? "" : "authorized-person",
+            StartBody = "{}"
+        };
+        using var storage = GoogleDriveStorage.FromTransport(transport, supportsAllDrives: true);
+
+        var rejected = await storage.GetChangesCursorAsync(grant, cancellation);
+        rejected.Problem.ShouldNotBeNull().StatusCode.ShouldBe((int)HttpStatusCode.BadGateway);
+        transport.AboutReads.ShouldBe(1);
+        transport.FeedTokens.Count.ShouldBe(accountMissing ? 0 : 1);
+
+        transport.AccountPermissionId = "authorized-person";
+        transport.StartBody = null;
+        var recovered = await storage.GetChangesCursorAsync(grant, cancellation);
+        recovered.IsSuccess.ShouldBeTrue();
+        recovered.Value.ShouldBe(new GoogleDriveChangesCursor(grant, "authorized-person", true, "start+opaque/position="));
+    }
+
+    [Fact]
+    public async Task InterruptedGoogleAccountReadLeavesTheCheckpointReusableAsync()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var grant = Guid.NewGuid();
+        var transport = new ChangesTransport();
+        using var storage = GoogleDriveStorage.FromTransport(transport, supportsAllDrives: true);
+        var opened = await storage.GetChangesCursorAsync(grant, cancellation);
+        opened.IsSuccess.ShouldBeTrue();
+
+        transport.AccountReadInterrupted = true;
+        var denied = await storage.ReadChangesPageAsync(grant, opened.Value, 50, cancellation);
+        denied.Problem.ShouldNotBeNull().StatusCode.ShouldBe((int)HttpStatusCode.BadGateway);
+        transport.FeedTokens.ShouldBe(new string?[] { null });
+
+        transport.AccountReadInterrupted = false;
+        var retried = await storage.ReadChangesPageAsync(grant, opened.Value, 50, cancellation);
+        retried.IsSuccess.ShouldBeTrue();
+        retried.Value.Continuation.ShouldNotBeNull().PageToken.ShouldBe("next+opaque/position=");
+        transport.FeedTokens.ShouldBe(new string?[] { null, "start+opaque/position=" });
+    }
+
     private sealed class ChangesTransport : HttpMessageHandler
     {
         public string AccountPermissionId { get; set; } = "authorized-person";
+        public string? StartBody { get; set; }
+        public bool AccountReadInterrupted { get; set; }
         public List<string?> FeedTokens { get; } = [];
         public int AboutReads { get; private set; }
         public (HttpStatusCode Status, string Body)? PageResponse { get; set; }
@@ -117,6 +203,10 @@ public sealed class GoogleDriveChangesTests
             {
                 Uri.UnescapeDataString(target.Query).ShouldContain("fields=user(permissionId)");
                 AboutReads++;
+                if (AccountReadInterrupted)
+                {
+                    throw new HttpRequestException("The account transport was interrupted.");
+                }
                 return Task.FromResult(Json(HttpStatusCode.OK, $$$"""{"user":{"permissionId":"{{{AccountPermissionId}}}"}}"""));
             }
 
@@ -125,7 +215,8 @@ public sealed class GoogleDriveChangesTests
             if (target.AbsolutePath == "/drive/v3/changes/startPageToken")
             {
                 FeedTokens.Add(null);
-                return Task.FromResult(Json(HttpStatusCode.OK, """{"startPageToken":"start+opaque/position="}"""));
+                return Task.FromResult(Json(HttpStatusCode.OK,
+                    StartBody ?? """{"startPageToken":"start+opaque/position="}"""));
             }
 
             target.AbsolutePath.ShouldBe("/drive/v3/changes");

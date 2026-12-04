@@ -23,13 +23,15 @@ public partial class GraphOneDriveClientTests
     private const string TerminalPosition = GraphBase + DeltaRoot + "?token=terminal";
     private const string RestartPosition = GraphBase + "/drives/drive/root/delta?token=restart";
 
-    [Fact]
-    public async Task DelegatedDeltaUsesProviderContinuationAndRetainsChangeOrderAsync()
+    [Theory]
+    [InlineData("drive")]
+    [InlineData("me")]
+    public async Task DelegatedDeltaUsesProviderContinuationAndRetainsChangeOrderAsync(string driveId)
     {
         var cancellation = TestContext.Current.CancellationToken;
         var grant = Guid.NewGuid();
         var transport = new DeltaTransport();
-        using var storage = CreateDeltaStorage(transport);
+        using var storage = CreateDeltaStorage(transport, driveId: driveId);
         var latest = await storage.StartDeltaAsync(grant, OneDriveDeltaStart.FromNow, cancellation);
         latest.IsSuccess.ShouldBeTrue();
         latest.Value.Items.ShouldBeEmpty();
@@ -91,14 +93,16 @@ public partial class GraphOneDriveClientTests
     }
 
     [Theory]
-    [InlineData(RestartPosition, true)]
-    [InlineData("https://other.invalid/v1.0/me/drive/root/delta?token=restart", false)]
-    [InlineData(null, false)]
-    public async Task ExpiredOneDrivePositionRequiresExplicitResynchronizationAsync(string? providerLocation, bool forwardsRestart)
+    [InlineData(RestartPosition, false, true)]
+    [InlineData("https://other.invalid/v1.0/me/drive/root/delta?token=restart", false, false)]
+    [InlineData(LatestPosition, false, false)]
+    [InlineData(RestartPosition, true, false)]
+    [InlineData(null, false, false)]
+    public async Task ExpiredOneDrivePositionRequiresExplicitResynchronizationAsync(string? providerLocation, bool repeatedLocation, bool forwardsRestart)
     {
         var cancellation = TestContext.Current.CancellationToken;
         var grant = Guid.NewGuid();
-        var transport = new DeltaTransport { Expired = true, RestartLocation = providerLocation };
+        var transport = new DeltaTransport { Expired = true, RestartLocation = providerLocation, RepeatedRestartLocation = repeatedLocation };
         using var storage = CreateDeltaStorage(transport);
         var cursor = new OneDriveDeltaCursor(grant, "drive", "root", LatestPosition);
 
@@ -152,16 +156,21 @@ public partial class GraphOneDriveClientTests
         transport.DeltaRequests.ShouldBe(new[] { LatestPosition, LatestPosition });
     }
 
-    private static OneDriveStorage CreateDeltaStorage(DeltaTransport transport) =>
-        new(new OneDriveStorageOptions { GraphClient = CreateGraphClient(transport), DriveId = "drive" });
+    private static OneDriveStorage CreateDeltaStorage(DeltaTransport transport, string rootPath = "/", string driveId = "drive") =>
+        new(new OneDriveStorageOptions { GraphClient = CreateGraphClient(transport), DriveId = driveId, RootPath = rootPath });
 
     private sealed class DeltaTransport : HttpMessageHandler
     {
         public List<string> DeltaRequests { get; } = [];
         public int ScopeReads { get; private set; }
-        public string CurrentDrive { get; set; } = "drive";
+        public string? CurrentDrive { get; set; } = "drive";
+        public string? CurrentRoot { get; set; } = "root";
         public bool Expired { get; set; }
         public string? RestartLocation { get; set; }
+        public bool RepeatedRestartLocation { get; set; }
+        public bool OmitLatestPage { get; set; }
+        public string? LatestResponse { get; set; }
+        public string? CheckpointResponse { get; set; }
         public HttpStatusCode ReadStatus { get; set; } = HttpStatusCode.OK;
         public string? ReadContinuation { get; set; } = EmptyContinuation;
 
@@ -176,8 +185,9 @@ public partial class GraphOneDriveClientTests
             {
                 ScopeReads++;
                 Uri.UnescapeDataString(target.Query).ShouldContain("$select=id");
-                var id = target.AbsolutePath == "/v1.0/me/drive" ? CurrentDrive : "root";
-                return Task.FromResult(Json(HttpStatusCode.OK, $$$"""{"id":"{{{id}}}"}"""));
+                var id = target.AbsolutePath == "/v1.0/me/drive" ? CurrentDrive : CurrentRoot;
+                var body = id is null ? "{}" : $$$"""{"id":"{{{id}}}"}""";
+                return Task.FromResult(Json(HttpStatusCode.OK, body));
             }
 
             DeltaRequests.Add(target.OriginalString);
@@ -189,7 +199,9 @@ public partial class GraphOneDriveClientTests
             if (Uri.UnescapeDataString(target.AbsolutePath).StartsWith("/v1.0" + DeltaRoot + "(token=", StringComparison.Ordinal))
             {
                 target.AbsolutePath.ShouldContain("latest");
-                return Json(HttpStatusCode.OK, $$$"""{"value":[],"@odata.deltaLink":"{{{LatestPosition}}}"}""");
+                return LatestResponse is null && OmitLatestPage
+                    ? new HttpResponseMessage(HttpStatusCode.NoContent)
+                    : Json(HttpStatusCode.OK, LatestResponse ?? $$$"""{"value":[],"@odata.deltaLink":"{{{LatestPosition}}}"}""");
             }
 
             return target.OriginalString switch
@@ -199,6 +211,7 @@ public partial class GraphOneDriveClientTests
                     {"value":[{"id":"native-item","eTag":"first","file":{}},
                         {"id":"native-item","eTag":"second","file":{}},
                         {"id":"native-deleted","deleted":{}},
+                        {"id":"shared-placeholder","remoteItem":{"id":"foreign-item"},"file":{}},
                         {"id":"other-drive-item","parentReference":{"driveId":"elsewhere"},"file":{}}],
                         "@odata.deltaLink":"{{{TerminalPosition}}}"}
                     """),
@@ -214,15 +227,22 @@ public partial class GraphOneDriveClientTests
             if (Expired)
             {
                 var response = Json(HttpStatusCode.Gone, """{"error":{"code":"resyncChangesApplyDifferences","message":"Expired"}}""");
-                if (RestartLocation is not null)
+                if (RestartLocation is { } location)
                 {
-                    response.Headers.Location = new Uri(RestartLocation);
+                    if (RepeatedRestartLocation)
+                    {
+                        response.Headers.TryAddWithoutValidation("Location", new[] { location, location }).ShouldBeTrue();
+                    }
+                    else
+                    {
+                        response.Headers.Location = new Uri(location);
+                    }
                 }
                 return response;
             }
 
             return ReadStatus == HttpStatusCode.OK
-                ? Json(ReadStatus, $$$"""{"value":[],"@odata.nextLink":"{{{ReadContinuation}}}"}""")
+                ? Json(ReadStatus, CheckpointResponse ?? $$$"""{"value":[],"@odata.nextLink":"{{{ReadContinuation}}}"}""")
                 : Json(ReadStatus, """{"error":{"code":"accessDenied","message":"Grant withdrawn"}}""");
         }
 

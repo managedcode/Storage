@@ -14,7 +14,7 @@ Use `IOneDriveStorage.StartDeltaAsync` under the current delegated `Files.Read` 
 
 Follow `Continuation` through the end, including from an empty page. Preserve order and use the last observed occurrence of an item when reconciling duplicate native IDs. `Checkpoint` marks the next round. A Graph `410 Gone` returns `Reset`: explicitly reconcile via its scoped `Restart` cursor when present, or start a full enumeration. Complete the reconciliation before replacing the old checkpoint. Authorization failures return a failed result without a new position. [Microsoft Graph drive delta](https://learn.microsoft.com/en-us/graph/api/driveitem-delta?view=graph-rest-1.0).
 
-Ordinary OneDrive listings follow each native child-page link within the same folder and retain their existing file metadata projection. [Microsoft Graph list children](https://learn.microsoft.com/en-us/graph/api/driveitem-list-children?view=graph-rest-1.0).
+Ordinary OneDrive listings follow each native child-page link within the same folder and retain their existing file metadata projection. Graph must provide a children collection on the first page and each continuation. An empty collection is valid. An absent collection fails the listing so the caller can retry. [Microsoft Graph list children](https://learn.microsoft.com/en-us/graph/api/driveitem-list-children?view=graph-rest-1.0).
 
 ## Applying a change page
 
