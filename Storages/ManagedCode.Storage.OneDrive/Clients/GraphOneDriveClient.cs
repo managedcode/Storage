@@ -1,11 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Graph;
+using Microsoft.Graph.Drives.Item.Items.Item.Children;
 using Microsoft.Graph.Models;
 using Microsoft.Graph.Models.ODataErrors;
 
@@ -159,19 +159,9 @@ public partial class GraphOneDriveClient : IOneDriveClient
         }
 
         var builder = _graphServiceClient.Drives[resolvedDriveId].Items[parent.Id].Children;
-        var page = await builder.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (page?.Value == null)
+        await foreach (var item in EnumerateChildrenAsync(builder, cancellationToken).ConfigureAwait(false))
         {
-            yield break;
-        }
-
-        foreach (var item in page.Value)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (item != null)
-            {
-                yield return item;
-            }
+            yield return item;
         }
     }
 
@@ -181,7 +171,7 @@ public partial class GraphOneDriveClient : IOneDriveClient
         return _graphServiceClient.Drives[resolvedDriveId].Root;
     }
 
-    private async Task<Microsoft.Graph.Drives.Item.Items.Item.Children.ChildrenRequestBuilder> GetChildrenBuilderAsync(string driveId, string parentId, CancellationToken cancellationToken)
+    private async Task<ChildrenRequestBuilder> GetChildrenBuilderAsync(string driveId, string parentId, CancellationToken cancellationToken)
     {
         var resolvedDriveId = await ResolveDriveIdAsync(driveId, cancellationToken).ConfigureAwait(false);
         return _graphServiceClient.Drives[resolvedDriveId].Items[parentId].Children;
@@ -208,9 +198,53 @@ public partial class GraphOneDriveClient : IOneDriveClient
     private async Task<DriveItem?> FindChildAsync(string driveId, string parentId, string name, CancellationToken cancellationToken)
     {
         var childrenBuilder = await GetChildrenBuilderAsync(driveId, parentId, cancellationToken).ConfigureAwait(false);
-        var children = await childrenBuilder.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        await foreach (var child in EnumerateChildrenAsync(childrenBuilder, cancellationToken).ConfigureAwait(false))
+        {
+            if (string.Equals(child.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                return child;
+            }
+        }
 
-        return children?.Value?.FirstOrDefault(c => string.Equals(c?.Name, name, StringComparison.OrdinalIgnoreCase));
+        return null;
+    }
+
+    private static async IAsyncEnumerable<DriveItem> EnumerateChildrenAsync(
+        ChildrenRequestBuilder builder, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var requestUri = builder.ToGetRequestInformation().URI;
+        var page = await builder.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        var seen = new HashSet<string>(StringComparer.Ordinal) { requestUri.AbsoluteUri };
+        while (true)
+        {
+            if (page?.Value is not { } items)
+            {
+                throw new InvalidDataException("Microsoft Graph did not return a folder children collection.");
+            }
+
+            foreach (var child in items)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (child is not null)
+                {
+                    yield return child;
+                }
+            }
+
+            var next = page.OdataNextLink;
+            if (next is null)
+            {
+                yield break;
+            }
+
+            var link = RequireChildrenContinuation(next, requestUri);
+            if (!seen.Add(link.AbsoluteUri))
+            {
+                throw new InvalidDataException("Microsoft Graph repeated a folder continuation.");
+            }
+
+            page = await builder.WithUrl(next).GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private static string NormalizePath(string path)

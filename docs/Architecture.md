@@ -77,6 +77,11 @@ OneDrive initial revision capture uses the same bounded content snapshot to comp
 SHA-256 between two checks of the selected Graph item and ETag. The verified read for
 a revision with an independently known digest remains available.
 
+The Google Drive and OneDrive providers also own their SDK change feeds and opaque
+provider positions. The application owns the current OAuth grant and the durable
+point at which it has finished applying an entire page. See
+[Cloud drive change feeds](Features/cloud-drive-change-feeds.md).
+
 ## Cartograph artifact provider
 
 `ManagedCode.Storage.Cartograph` is a separate provider for reading catalogued files

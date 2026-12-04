@@ -74,7 +74,7 @@ public partial class OneDriveStorage
         {
             return GraphReadFailure<T>(error.StatusCode);
         }
-        catch (IOException)
+        catch (Exception error) when (error is IOException or InvalidDataException)
         {
             return GraphReadFailure<T>(null);
         }
