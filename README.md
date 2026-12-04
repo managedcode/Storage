@@ -183,6 +183,8 @@ For a Google Workspace document use `IGoogleDriveStorage.ReadDocumentAsync` with
 
 For a known OneDrive file, `IOneDriveStorage.GetItemRevisionAsync` returns the exact item ID, drive ID and current ETag. `CaptureItemRevisionAsync` reads that selected revision within a caller-supplied byte limit and returns its SHA-256. `ReadItemRevisionAsync` rechecks the revision and a trusted SHA-256. [OneDrive revision reads](docs/Features/provider-onedrive.md)
 
+Google Drive Changes and OneDrive delta provide incremental item identities for a current grant. The provider cursor stays on the server, and an exact file read verifies current access and revision before content is used. [Cloud drive change feeds](docs/Features/cloud-drive-change-feeds.md)
+
 ### Configuring OneDrive, Google Drive, Dropbox, and CloudKit
 
 > iCloud Drive does not expose a public server-side file API. `ManagedCode.Storage.CloudKit` targets CloudKit Web Services (iCloud app data), not iCloud Drive.

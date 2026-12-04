@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,4 +21,12 @@ public interface IOneDriveStorage : IStorage<IOneDriveClient, OneDriveStorageOpt
     /// <summary>Reads verified bytes of one file using a previously observed drive, item and revision.</summary>
     /// <remarks>The returned stream belongs to the caller.</remarks>
     Task<Result<Stream>> ReadItemRevisionAsync(OneDriveItemRead request, CancellationToken cancellationToken = default);
+
+    /// <summary>Starts a delta enumeration or reads the latest checkpoint for the granted user's default drive.</summary>
+    Task<Result<OneDriveDeltaPage>> StartDeltaAsync(
+        Guid currentGrantId, OneDriveDeltaStart start, CancellationToken cancellationToken = default);
+
+    /// <summary>Reads one native delta position using the current delegated grant and resolved drive root.</summary>
+    Task<Result<OneDriveDeltaPage>> ReadDeltaPageAsync(
+        Guid currentGrantId, OneDriveDeltaCursor cursor, CancellationToken cancellationToken = default);
 }

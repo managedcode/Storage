@@ -51,5 +51,6 @@ flowchart LR
 - [SFTP](provider-sftp.md)
 - [OneDrive (Microsoft Graph)](provider-onedrive.md)
 - [Google Drive](provider-googledrive.md)
+- [Cloud drive change feeds](cloud-drive-change-feeds.md)
 - [Dropbox](provider-dropbox.md)
 - [CloudKit (iCloud app data)](provider-cloudkit.md)

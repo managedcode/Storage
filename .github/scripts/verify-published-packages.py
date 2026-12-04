@@ -43,6 +43,7 @@ def packed_metadata(directory, commit, expected_version):
 
 def verify(pending, commit, timeout):
     package_count = len(pending)
+    failures = {}
     deadline = time.monotonic() + timeout
     while pending:
         for package_id, identity in list(pending.items()):
@@ -51,19 +52,27 @@ def verify(pending, commit, timeout):
             url = f"https://api.nuget.org/v3-flatcontainer/{name}/{version}/{name}.{version}.nupkg"
             try:
                 response = subprocess.run(["curl", "--fail", "--silent", "--show-error", "--max-time", "15",
-                                           "--header", "Cache-Control: no-cache", url],
+                                           "--header", "Cache-Control: no-cache",
+                                           "--write-out", "%{stderr}%{http_code}", url],
                                           check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
                 published = metadata(response.stdout)
                 if published != identity:
                     raise ValueError(f"{package_id}: published identity/version/commit differs from the packed artifact")
                 print(f"Verified {package_id} {version} at {commit}", flush=True)
                 del pending[package_id]
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-                print(f"Waiting for {package_id}: {type(error).__name__}", flush=True)
+            except subprocess.CalledProcessError as error:
+                http_code = (error.stderr or b"")[-3:]
+                status = http_code.decode("ascii") if http_code.isdigit() else "unknown"
+                failures[package_id] = f"curl exit {error.returncode}, HTTP {status}"
+            except subprocess.TimeoutExpired:
+                failures[package_id] = "transport timed out"
+            if package_id in pending:
+                print(f"Waiting for {package_id}: {failures[package_id]}", flush=True)
         if not pending:
             break
         if time.monotonic() >= deadline:
-            raise TimeoutError("Packages unavailable before the publication deadline: " + ", ".join(pending))
+            waiting = "; ".join(f"{name} ({failures[name]})" for name in pending)
+            raise TimeoutError("Packages unavailable before the publication deadline: " + waiting)
         time.sleep(min(20, max(0, deadline - time.monotonic())))
     print(f"Verified all {package_count} published packages", flush=True)
 

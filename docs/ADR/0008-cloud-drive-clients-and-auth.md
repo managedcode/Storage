@@ -78,6 +78,7 @@ flowchart LR
 - Minimal consumer boilerplate (options can build clients when possible).
 - Clean test seams: fake HTTP through official SDK plumbing without mocking SDK methods.
 - Providers can evolve without exposing vendor SDK types everywhere.
+- The [Google Drive and OneDrive change feeds](../Features/cloud-drive-change-feeds.md) use the same authorized SDK clients and return provider-specific item identities and positions without putting vendor models in Core.
 
 ### Negative
 
