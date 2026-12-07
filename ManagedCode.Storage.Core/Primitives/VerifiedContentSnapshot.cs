@@ -81,16 +81,28 @@ public static class VerifiedContentSnapshot
             return null;
         }
 
+        try
+        {
+            return await CaptureExactOrThrowAsync(source, expectedLength, cancellationToken).ConfigureAwait(false);
+        }
+        catch (StorageUploadLengthException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Captures exactly the expected bytes and computes their SHA-256 in one pass.</summary>
+    /// <remarks>The caller owns the source and must dispose the successful snapshot.</remarks>
+    /// <exception cref="StorageUploadLengthException">The source is shorter or longer than expected.</exception>
+    public static async Task<(Stream Content, string Sha256)> CaptureExactOrThrowAsync(
+        Stream source, long expectedLength, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentOutOfRangeException.ThrowIfNegative(expectedLength);
         Stream snapshot = OperatingSystem.IsBrowser() ? new MemoryStream() : CreateFileSnapshot();
         try
         {
             var sha256 = await CopyExactAsync(source, snapshot, expectedLength, cancellationToken).ConfigureAwait(false);
-            if (sha256 is null)
-            {
-                await snapshot.DisposeAsync().ConfigureAwait(false);
-                return null;
-            }
-
             snapshot.Position = 0;
             return (snapshot, sha256);
         }
@@ -118,7 +130,7 @@ public static class VerifiedContentSnapshot
         return new FileStream(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()), options);
     }
 
-    private static async Task<string?> CopyExactAsync(Stream source, Stream snapshot, long expectedLength,
+    private static async Task<string> CopyExactAsync(Stream source, Stream snapshot, long expectedLength,
         CancellationToken cancellationToken)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -133,11 +145,13 @@ public static class VerifiedContentSnapshot
             var read = await source.ReadAsync(requested, cancellationToken).ConfigureAwait(false);
             if (read == 0)
             {
-                return length == expectedLength ? Convert.ToHexStringLower(hash.GetHashAndReset()) : null;
+                if (length != expectedLength)
+                    throw new StorageUploadLengthException(tooLarge: false);
+                return Convert.ToHexStringLower(hash.GetHashAndReset());
             }
             if (read > remaining)
             {
-                return null;
+                throw new StorageUploadLengthException(tooLarge: true);
             }
 
             length += read;

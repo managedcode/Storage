@@ -727,6 +727,11 @@ Registration resolves backing storage in this order: `StorageFactory`, `StorageS
 
 ## ASP.NET Controllers & Streaming
 
+Applications can authorize uploads before Storage verifies their contents and
+invokes the product commit. Downloads can use a pinned provider revision or
+stream an authorized prepared or generated file.
+See the [application-authorized transfer API](docs/API/storage-server.md#application-authorized-http-transfers).
+
 The <code>ManagedCode.Storage.Server</code> package surfaces upload/download controllers that pipe HTTP streams straight into the storage abstraction. Files can be sent as multipart forms or raw streams, while downloads return <code>FileStreamResult</code> so large assets flow back to the caller without buffering in memory.
 
 ```csharp

@@ -120,6 +120,56 @@ sequenceDiagram
   API-->>C: Result<ChunkUploadCompleteResponse>
 ```
 
+## Application-authorized HTTP transfers
+
+The application authorizes the caller and resolves its own upload attempt or
+download revision before invoking these capabilities. Its controller owns the
+route and returns the product's receipt. Storage owns byte verification, staging,
+range processing and HTTP response streaming.
+
+| Capability | Server contract |
+| --- | --- |
+| Single-request upload | `StorageUploadSession.ReceiveAsync` verifies an exact length and optional SHA-256 using the Core snapshot. The application callback receives the verified input and its digest, then performs product validation, normalization and commit. |
+| Typed multipart upload | `StorageMultipartUpload.ReadAsync<TMetadata>` reads one typed metadata part and one file header. The application can authorize from those values before `ReceiveAsync` reads the file. The callback runs only after byte verification and confirmation that the file is the last part. |
+| Admitted chunked upload | `AppendAdmittedChunkAsync` checks the authorized ID and length. `CompleteAdmittedAsync` verifies the merged bytes, computes CRC32 and SHA-256 during the same merge, and invokes the commit callback. A failed result keeps the original chunks available for retry until expiry. The application records terminal receipts for retries after completion. |
+| Exact object download | Return `StorageDownloadSessionResult` from MVC or a minimal endpoint after resolving the exact `IObjectStorage` path and opaque revision ETag. Reads are conditional, including non-seekable provider ranges. The result supports GET, HEAD, HTTP ETags, a single byte range and inline or attachment presentation. A mismatched provider ETag yields 412 before bytes are written. |
+| Prepared or generated download | Return `StorageContentDownloadResult` with an authorized snapshot or an asynchronous producer. The result owns the response stream and file disposition. A generated archive can write entries incrementally without buffering the archive in memory. |
+
+For unchanged files, `WriteIfAbsentOrSameAsync` on the parsed multipart upload
+streams the file directly into immutable provider staging. It checks the length,
+digest, and closing boundary before committing the object. An identical retry
+returns the existing exact revision. Use the callback-based `ReceiveAsync`
+when the application needs to inspect or normalize the content before writing.
+
+For MVC streaming multipart actions, apply `DisableFormBinding` so model
+binding leaves the body available for the transfer reader. An admitted body
+that is too short or has a different digest returns 409. Excess bytes return
+413. The application can map these failures to its public error contract.
+
+Verified upload content remains available for the duration of the commit
+callback. The application returns its own typed receipt, including validation
+failures. The package disposes the snapshot and propagates cancellation.
+
+```mermaid
+sequenceDiagram
+    participant Client as HTTP client
+    participant App as Application controller
+    participant Storage as Storage Server
+    participant Owner as Product owner
+    Client->>App: Upload under the product grant
+    App->>Owner: Authorize exact attempt and metadata
+    App->>Storage: Receive admitted file
+    Storage->>Storage: Verify length and digest
+    Storage->>Owner: Validate, normalize and commit verified input
+    Owner-->>Client: Product receipt via application
+    Client->>App: Request authorized download or range
+    App->>Owner: Resolve the allowed revision
+    App->>Storage: Execute exact revision download
+    Storage-->>Client: Conditional response
+```
+
+[Server implementation](https://github.com/managed-code-hub/Storage/tree/main/Integraions/ManagedCode.Storage.Server)
+
 ## SignalR Hub API
 
 Default hub:

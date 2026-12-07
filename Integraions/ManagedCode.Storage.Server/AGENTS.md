@@ -51,6 +51,10 @@ Parent: `../../AGENTS.md`
 - Preserve streaming and chunked-upload paths as incremental flows; do not add whole-file buffering.
 - Keep server contracts aligned with both HTTP and SignalR client packages.
 
+## Chunk upload maintainability exception
+
+- `ChunkUploadService` exceeds the inherited type limit. Existing chunk staging, expiry, abort and completion share one per-session gate and cleanup path. The admitted completion uses that same path. A separate lifecycle owner can remove the exception if it preserves admission, retry and cleanup under the same gate.
+
 ## Scoped Coverage Repair Maintainability Exception
 
 - the existing `StorageControllerBase` source file already contain responsibilities above the inherited size limits. This repair keeps existing public contracts stable and limits implementation changes to directly tested defects. Do not expand unrelated behavior under this exception. Further decomposition must preserve provider/transport semantics and be reviewed as a separate change.

@@ -2,12 +2,15 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using ManagedCode.Storage.Core.Helpers;
 using ManagedCode.Storage.Server.Models;
 
 namespace ManagedCode.Storage.Server.ChunkUpload;
+
+internal readonly record struct ChunkUploadIntegrity(uint Checksum, string Sha256);
 
 internal static class ChunkUploadFiles
 {
@@ -39,12 +42,13 @@ internal static class ChunkUploadFiles
         }
     }
 
-    internal static async Task<uint> MergeChunksAsync(string destinationFile, IReadOnlyCollection<string> chunkFiles,
-        long? expectedLength, CancellationToken cancellationToken)
+    internal static async Task<ChunkUploadIntegrity> MergeChunksAsync(string destinationFile, IReadOnlyCollection<string> chunkFiles,
+        long? expectedLength, bool calculateSha256, CancellationToken cancellationToken)
     {
         await using var destination = new FileStream(destinationFile, FileMode.Create, FileAccess.Write, FileShare.None, CopyBufferSize, useAsync: true);
         using var owner = MemoryPool<byte>.Shared.Rent(CopyBufferSize);
         var buffer = owner.Memory[..CopyBufferSize];
+        using var sha256 = calculateSha256 ? IncrementalHash.CreateHash(HashAlgorithmName.SHA256) : null;
         var crc = Crc32Helper.Begin();
         long length = 0;
         foreach (var chunk in chunkFiles)
@@ -58,6 +62,7 @@ internal static class ChunkUploadFiles
                     throw new InvalidDataException("The merged file exceeds its declared length.");
 
                 crc = Crc32Helper.Update(crc, buffer.Span[..read]);
+                sha256?.AppendData(buffer.Span[..read]);
                 await destination.WriteAsync(buffer[..read], cancellationToken).ConfigureAwait(false);
             }
         }
@@ -65,6 +70,7 @@ internal static class ChunkUploadFiles
         if (expectedLength.HasValue && length != expectedLength.Value)
             throw new InvalidDataException("The merged file is shorter than its declared length.");
 
-        return Crc32Helper.Complete(crc);
+        return new ChunkUploadIntegrity(Crc32Helper.Complete(crc),
+            sha256 is null ? string.Empty : Convert.ToHexStringLower(sha256.GetHashAndReset()));
     }
 }

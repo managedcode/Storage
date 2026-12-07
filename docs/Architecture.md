@@ -82,6 +82,24 @@ provider positions. The application owns the current OAuth grant and the durable
 point at which it has finished applying an entire page. See
 [Cloud drive change feeds](Features/cloud-drive-change-feeds.md).
 
+## Application-authorized HTTP transfers
+
+ASP.NET applications authorize their own upload attempts and download revisions.
+The Server package verifies byte length and digest before invoking product
+validation and commit. It also executes version-bound object reads and streams
+application-authorized snapshots or generated downloads.
+
+```mermaid
+flowchart LR
+  App["Application authorization and receipts"] --> Server["Storage Server transfer sessions"]
+  Server --> Verified["Core verified snapshot"]
+  Server --> Atomic["Conditional object reads"]
+  Server --> HTTP["ASP.NET HTTP response"]
+  Verified --> Commit["Application validation and commit"]
+```
+
+[Controller transfer contracts](API/storage-server.md#application-authorized-http-transfers)
+
 ## Cartograph artifact provider
 
 `ManagedCode.Storage.Cartograph` is a separate provider for reading catalogued files
