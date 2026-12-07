@@ -26,19 +26,12 @@ public sealed class StorageDownloadSession
             throw new ArgumentException("A valid download media type is required.", nameof(contentType));
         }
 
-        if (fileName is not null && (string.IsNullOrWhiteSpace(fileName) ||
-                                     fileName.AsSpan().ContainsAny('/', '\\', '\u007f') ||
-                                     fileName.AsSpan().ContainsAnyInRange('\u0000', '\u001f')))
-        {
-            throw new ArgumentException("A download file name must be a single valid name.", nameof(fileName));
-        }
-
         _storage = storage;
         _path = path;
         _etag = etag;
         Length = length;
         ContentType = contentType;
-        FileName = fileName;
+        FileName = string.IsNullOrEmpty(fileName) ? null : fileName;
         Attachment = attachment;
         EnableRanges = enableRanges;
         LastModified = lastModified;

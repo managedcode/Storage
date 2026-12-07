@@ -85,15 +85,9 @@ public sealed class StorageContentDownloadResult : IResult, IActionResult
 
     private static ContentDispositionHeaderValue? CreateDisposition(string? fileName, bool attachment)
     {
-        if (fileName is null)
+        if (string.IsNullOrEmpty(fileName))
         {
             return null;
-        }
-
-        if (string.IsNullOrWhiteSpace(fileName) || fileName.AsSpan().ContainsAny('/', '\\', '\u007f') ||
-            fileName.AsSpan().ContainsAnyInRange('\u0000', '\u001f'))
-        {
-            throw new ArgumentException("A download file name must be a single valid name.", nameof(fileName));
         }
 
         var disposition = new ContentDispositionHeaderValue(attachment ? "attachment" : "inline");

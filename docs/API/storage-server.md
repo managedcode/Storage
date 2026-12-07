@@ -122,6 +122,10 @@ sequenceDiagram
 
 ## Application-authorized HTTP transfers
 
+Download filenames are display metadata. ASP.NET writes the sanitized ASCII
+name and RFC 5987 encoded name in `Content-Disposition`. The display name
+never participates in selecting a storage path or a revision.
+
 The application authorizes the caller and resolves its own upload attempt or
 download revision before invoking these capabilities. Its controller owns the
 route and returns the product's receipt. Storage owns byte verification, staging,

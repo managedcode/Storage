@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -11,6 +12,7 @@ using ManagedCode.Storage.Core;
 using ManagedCode.Storage.Core.Models;
 using ManagedCode.Storage.Server.Controllers;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.WebUtilities;
 using Shouldly;
 using Xunit;
 
@@ -21,12 +23,14 @@ public sealed class StorageContentDownloadRuntimeTests(StorageHttpRuntimeHost ho
     private static readonly byte[] Content = "0123456789"u8.ToArray();
     private const string Route = "/runtime/content-download";
 
-    [Fact]
-    public async Task PreparedFileUsesNativeRangesAndConditionalMetadata()
+    [Theory]
+    [InlineData("Résumé.txt")]
+    [InlineData("Résumé\t\r\n.txt")]
+    public async Task PreparedFileUsesNativeRangesAndConditionalMetadata(string fileName)
     {
         var token = TestContext.Current.CancellationToken;
         var file = await SeedAsync(token);
-        var address = $"{Route}/prepared/{file}";
+        var address = QueryHelpers.AddQueryString($"{Route}/prepared/{file}", "fileName", fileName);
         using var request = new HttpRequestMessage(HttpMethod.Get, address);
         request.Headers.Range = new RangeHeaderValue(2, 5);
         using var ranged = await host.Client.SendAsync(request, token);
@@ -34,7 +38,11 @@ public sealed class StorageContentDownloadRuntimeTests(StorageHttpRuntimeHost ho
         ranged.Content.Headers.ContentRange!.ToString().ShouldBe("bytes 2-5/10");
         ranged.Content.Headers.ContentType!.MediaType.ShouldBe("text/plain");
         ranged.Content.Headers.ContentDisposition!.DispositionType.ShouldBe("inline");
-        ranged.Content.Headers.ContentDisposition!.FileNameStar.ShouldBe("Résumé.txt");
+        ranged.Content.Headers.ContentDisposition!.FileNameStar.ShouldBe(fileName);
+        var header = ranged.Content.Headers.GetValues("Content-Disposition").Single();
+        header.Contains('\r').ShouldBeFalse();
+        header.Contains('\n').ShouldBeFalse();
+        header.Contains('\t').ShouldBeFalse();
         ranged.Headers.GetValues("X-Content-Type-Options").ShouldContain("nosniff");
         (await ranged.Content.ReadAsByteArrayAsync(token)).ShouldBe(Content[2..6]);
 
@@ -94,11 +102,11 @@ public sealed class ContentDownloadRuntimeTestController(IStorage storage) : Con
 {
     [HttpGet("prepared/{file}")]
     [HttpHead("prepared/{file}")]
-    public async Task<IActionResult> DownloadPreparedAsync(string file, CancellationToken cancellationToken)
+    public async Task<IActionResult> DownloadPreparedAsync(string file, [FromQuery] string fileName, CancellationToken cancellationToken)
     {
         var opened = await storage.GetStreamAsync(file, cancellationToken);
         opened.ThrowIfFail();
-        return new StorageContentDownloadResult(opened.Value.ShouldNotBeNull(), "text/plain", "Résumé.txt", attachment: false,
+        return new StorageContentDownloadResult(opened.Value.ShouldNotBeNull(), "text/plain", fileName, attachment: false,
             enableRanges: true, entityTag: new Microsoft.Net.Http.Headers.EntityTagHeaderValue("\"prepared\""));
     }
 

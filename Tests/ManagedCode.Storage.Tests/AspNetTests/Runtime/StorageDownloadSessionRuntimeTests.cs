@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -25,13 +26,15 @@ public sealed class StorageDownloadSessionRuntimeTests(StorageTestApplication ap
     private static readonly byte[] Content = "0123456789"u8.ToArray();
     private const string MediaType = "application/pdf";
 
-    [Fact]
-    public async Task OpensExactRevisionAndReturnsMetadataForHeadAndDispositionForGet()
+    [Theory]
+    [InlineData("Résumé.pdf")]
+    [InlineData("Résumé\t\r\n.pdf")]
+    public async Task OpensExactRevisionAndReturnsMetadataForHeadAndDispositionForGet(string fileName)
     {
         var token = TestContext.Current.CancellationToken;
         var (id, info) = await SeedAsync(token);
         using var client = application.CreateClient();
-        var address = Address(id, info);
+        var address = Address(id, info, fileName: fileName);
         using var head = new HttpRequestMessage(HttpMethod.Head, address);
         head.Headers.Range = new RangeHeaderValue(2, 4);
         using var metadata = await client.SendAsync(head, token);
@@ -45,7 +48,11 @@ public sealed class StorageDownloadSessionRuntimeTests(StorageTestApplication ap
         full.StatusCode.ShouldBe(HttpStatusCode.OK);
         full.Content.Headers.ContentType!.MediaType.ShouldBe(MediaType);
         full.Content.Headers.ContentDisposition!.DispositionType.ShouldBe("attachment");
-        full.Content.Headers.ContentDisposition!.FileNameStar.ShouldBe("Résumé.pdf");
+        full.Content.Headers.ContentDisposition!.FileNameStar.ShouldBe(fileName);
+        var header = full.Content.Headers.GetValues("Content-Disposition").Single();
+        header.Contains('\r').ShouldBeFalse();
+        header.Contains('\n').ShouldBeFalse();
+        header.Contains('\t').ShouldBeFalse();
         (await full.Content.ReadAsByteArrayAsync(token)).ShouldBe(Content);
 
         using var inline = await client.GetAsync(Address(id, info, attachment: false), token);
@@ -177,11 +184,12 @@ public sealed class StorageDownloadSessionRuntimeTests(StorageTestApplication ap
     }
 
     private static string Address(Guid id, StorageObjectInfo info, bool attachment = true, bool enableRanges = true,
-        bool concealUnavailability = false) =>
+        bool concealUnavailability = false, string fileName = "Résumé.pdf") =>
         QueryHelpers.AddQueryString($"{ExactDownloadSessionTestController.RoutePath}/{id:D}", new Dictionary<string, string?>
         {
             ["etag"] = info.ETag,
             ["length"] = info.Length.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["fileName"] = fileName,
             ["attachment"] = attachment ? "true" : "false",
             ["enableRanges"] = enableRanges ? "true" : "false",
             ["concealUnavailability"] = concealUnavailability ? "true" : "false"
@@ -206,8 +214,8 @@ public sealed class ExactDownloadSessionTestController(IAzureStorage storage) : 
     [HttpGet("{id:guid}")]
     [HttpHead("{id:guid}")]
     public IActionResult Read(Guid id, [FromQuery] string etag, [FromQuery] long length, [FromQuery] bool attachment,
-        [FromQuery] bool enableRanges, [FromQuery] bool concealUnavailability) =>
+        [FromQuery] bool enableRanges, [FromQuery] bool concealUnavailability, [FromQuery] string fileName) =>
         new StorageDownloadSessionResult(new StorageDownloadSession(storage.RequireObjectStorage(), id.ToString("N"),
-            etag, length, "application/pdf", "Résumé.pdf", attachment, enableRanges),
+            etag, length, "application/pdf", fileName, attachment, enableRanges),
             concealUnavailability ? static _ => Microsoft.AspNetCore.Http.Results.NotFound() : null);
 }
